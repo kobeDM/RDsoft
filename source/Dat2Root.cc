@@ -3,6 +3,8 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <tuple>
+#include <utility>
 
 #include "TFile.h"
 #include "TTree.h"
@@ -10,6 +12,79 @@
 const int PEDESTAL_SAMPLES = 100;
 const int CLOCK_MIN        = 0;
 const int CLOCK_MAX        = 1024;
+
+// Fractions of the peak amplitude used to define the rise/fall time
+// (10%->90% on the leading edge, 90%->10% on the trailing edge).
+const double RISE_FALL_LOW_FRACTION  = 0.1;
+const double RISE_FALL_HIGH_FRACTION = 0.9;
+
+// Linear interpolation between two adjacent samples to find the (fractional)
+// clock at which the waveform crosses `level`. Returns -1 if `level` lies
+// outside [amp[i0], amp[i1]] (should not happen when called from
+// GetRiseFallTime, guarded there).
+double InterpolateCrossing( int i0, double amp0, int i1, double amp1, double level )
+{
+    if ( amp1 == amp0 ) {
+        return static_cast<double>( i0 );
+    }
+    const double frac = ( level - amp0 ) / ( amp1 - amp0 );
+    return static_cast<double>( i0 ) + frac * static_cast<double>( i1 - i0 );
+}
+
+// Compute the rise time (10%->90% of the peak, leading edge) and fall time
+// (90%->10% of the peak, trailing edge) of a single-peaked pulse.
+// `raw` is the raw ADC waveform, `pedestal` the baseline to subtract,
+// `peak_clock` the sample index of the waveform maximum. Each returned value
+// is -1 independently if its edge never crosses both thresholds within the
+// recorded waveform.
+std::pair<double, double> GetRiseFallTime( const short *raw, int clock_max, int peak_clock, double pedestal )
+{
+    auto amp = [&]( int clock ) { return static_cast<double>( raw[clock] ) - pedestal; };
+
+    const double peak_amp = amp( peak_clock );
+    if ( peak_clock <= CLOCK_MIN || peak_clock >= clock_max - 1 || peak_amp <= 0 ) {
+        return { -1.0, -1.0 };
+    }
+
+    const double low_level  = RISE_FALL_LOW_FRACTION * peak_amp;
+    const double high_level = RISE_FALL_HIGH_FRACTION * peak_amp;
+
+    double rise_time = -1.0;
+    {
+        double t90 = -1.0, t10 = -1.0;
+        for ( int clock = peak_clock; clock > CLOCK_MIN; clock-- ) {
+            if ( t90 < 0 && amp( clock ) < high_level ) {
+                t90 = InterpolateCrossing( clock, amp( clock ), clock + 1, amp( clock + 1 ), high_level );
+            }
+            if ( t90 >= 0 && amp( clock ) < low_level ) {
+                t10 = InterpolateCrossing( clock, amp( clock ), clock + 1, amp( clock + 1 ), low_level );
+                break;
+            }
+        }
+        if ( t90 >= 0 && t10 >= 0 ) {
+            rise_time = t90 - t10;
+        }
+    }
+
+    double fall_time = -1.0;
+    {
+        double t90 = -1.0, t10 = -1.0;
+        for ( int clock = peak_clock; clock < clock_max - 1; clock++ ) {
+            if ( t90 < 0 && amp( clock ) < high_level ) {
+                t90 = InterpolateCrossing( clock - 1, amp( clock - 1 ), clock, amp( clock ), high_level );
+            }
+            if ( t90 >= 0 && amp( clock ) < low_level ) {
+                t10 = InterpolateCrossing( clock - 1, amp( clock - 1 ), clock, amp( clock ), low_level );
+                break;
+            }
+        }
+        if ( t90 >= 0 && t10 >= 0 ) {
+            fall_time = t10 - t90;
+        }
+    }
+
+    return { rise_time, fall_time };
+}
 
 int main( int argc, char *argv[] )
 {
@@ -69,6 +144,8 @@ int main( int argc, char *argv[] )
     int       t_p_sum_ch1 = 0, t_p_sum_ch2 = 0;
     int       t_t_max_ch1 = -100, t_t_max_ch2 = -100;
     int       t_t_min_ch1 = -100, t_t_min_ch2 = -100;
+    double    t_rise_time_ch1 = -1.0;
+    double    t_fall_time_ch1 = -1.0;
     int       t_clock_max = CLOCK_MAX;
     short     t_ch1[CLOCK_MAX];
     short     t_ch2[CLOCK_MAX];
@@ -87,6 +164,8 @@ int main( int argc, char *argv[] )
     tree->Branch( "t_max_ch2", &t_t_max_ch2, "t_max_ch2/I" );
     tree->Branch( "t_min_ch1", &t_t_min_ch1, "t_min_ch1/I" );
     tree->Branch( "t_min_ch2", &t_t_min_ch2, "t_min_ch2/I" );
+    tree->Branch( "rise_time_ch1", &t_rise_time_ch1, "rise_time_ch1/D" );
+    tree->Branch( "fall_time_ch1", &t_fall_time_ch1, "fall_time_ch1/D" );
     tree->Branch( "clock_max", &t_clock_max, "clock_max/I" );
     tree->Branch( "ch1", t_ch1, "ch1[clock_max]/S" );
     tree->Branch( "ch2", t_ch2, "ch2[clock_max]/S" );
@@ -126,6 +205,8 @@ int main( int argc, char *argv[] )
             t_pedestal_ch1 /= static_cast<double>( PEDESTAL_SAMPLES );
             t_pedestal_ch2 /= static_cast<double>( PEDESTAL_SAMPLES );
 
+            std::tie( t_rise_time_ch1, t_fall_time_ch1 ) = GetRiseFallTime( t_ch1, t_clock_max, t_t_max_ch1, t_pedestal_ch1 );
+
             tree->Fill( );
 
             t_pedestal_ch1 = t_pedestal_ch2 = 0.0;
@@ -134,6 +215,7 @@ int main( int argc, char *argv[] )
             t_p_sum_ch1 = t_p_sum_ch2 = 0;
             t_t_max_ch1 = t_t_max_ch2 = -100;
             t_t_min_ch1 = t_t_min_ch2 = -100;
+            t_rise_time_ch1 = t_fall_time_ch1 = -1.0;
             clock                     = 0;
             info_count                = 0;  // reset for next event
             continue;

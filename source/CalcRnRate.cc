@@ -157,6 +157,10 @@ int main( int argc, char *argv[] )
     double fit_win_end_in_days        = pt.get<double>( "ana.fit_win_end_in_days" );
     double area_threshold             = pt.get<double>( "ana.area_threshold" );
     double pulse_height_threshold     = pt.get<double>( "ana.pulse_height_threshold" );
+    double rise_time_min_us           = pt.get<double>( "ana.rise_time_min_us" );
+    double rise_time_max_us           = pt.get<double>( "ana.rise_time_max_us" );
+    double fall_time_min_us           = pt.get<double>( "ana.fall_time_min_us" );
+    double fall_time_max_us           = pt.get<double>( "ana.fall_time_max_us" );
     double cal_a, cal_b;
     cal_a = pt.get<double>( "ana.cal_factor_a_" + detector_name );
     cal_b = pt.get<double>( "ana.cal_factor_b_" + detector_name );
@@ -212,6 +216,8 @@ int main( int argc, char *argv[] )
         std::cout << "FIT WIN END            : " << fit_win_end_in_days << " (days)" << std::endl;
         std::cout << "AREA THRESHOLD         : " << area_threshold << std::endl;
         std::cout << "PULSE HEIGHT THRESHOLD : " << pulse_height_threshold << std::endl;
+        std::cout << "RISE TIME WINDOW       : " << rise_time_min_us << " - " << rise_time_max_us << " (us)" << std::endl;
+        std::cout << "FALL TIME WINDOW       : " << fall_time_min_us << " - " << fall_time_max_us << " (us)" << std::endl;
         std::cout << "EXCLUDE UNIXTIME RANGES: " << exclude_ranges.size( ) << std::endl;
         for ( std::size_t i = 0; i < exclude_ranges.size( ); ++i ) {
             std::cout << "  RANGE " << i << " : " << exclude_ranges[i].first << " - " << exclude_ranges[i].second << std::endl;
@@ -256,6 +262,8 @@ int main( int argc, char *argv[] )
     int       t_p_sum;
     int       t_t_max;
     int       t_t_min;
+    double    t_rise_time = -1.0;
+    double    t_fall_time = -1.0;
     short     t_ch[CLOCK_MAX];
     tree->SetBranchAddress( "event_id", &t_event_id );
     tree->SetBranchAddress( "timestamp", &t_timestamp );
@@ -267,6 +275,17 @@ int main( int argc, char *argv[] )
     tree->SetBranchAddress( "t_max_ch1", &t_t_max );
     tree->SetBranchAddress( "t_min_ch1", &t_t_min );
     tree->SetBranchAddress( "ch1", t_ch );
+
+    // rise_time_ch1 / fall_time_ch1 were introduced after the initial data
+    // format; older .root files may not have them. Skip the shape cut rather
+    // than requiring every run to be reconverted.
+    const bool has_rise_fall_time = tree->GetBranch( "rise_time_ch1" ) && tree->GetBranch( "fall_time_ch1" );
+    if ( has_rise_fall_time ) {
+        tree->SetBranchAddress( "rise_time_ch1", &t_rise_time );
+        tree->SetBranchAddress( "fall_time_ch1", &t_fall_time );
+    } else {
+        std::cout << "Warning: rise_time_ch1/fall_time_ch1 branches not found. Waveform shape cut is disabled for this input." << std::endl;
+    }
 
     TH1D         *h_spectrum          = new TH1D( "h_spectrum", "h_spectrum", spMbin, spMmin, spMmax );
     TH1D         *h_po214             = new TH1D( "h_po214", "h_po214", spMbin, spMmin, spMmax );
@@ -284,6 +303,11 @@ int main( int argc, char *argv[] )
     TH2D         *h_ph_area_all       = new TH2D( "h_ph_area_all", "h_ph_area_all", spbin, spmin, spmax, spbin, 0, 100000 );
     TH2D         *h_ph_area           = new TH2D( "h_ph_area", "h_ph_area", spbin, spmin, spmax, spbin, 0, 100000 );
     TH1D         *h_ped               = new TH1D( "h_ped", "h_ped", spbin, -spmax * 0.1, spmax * 0.1 );
+    TH1D         *h_rise_time_all     = new TH1D( "h_rise_time_all", "h_rise_time_all", spbin, 0, CLOCK_MAX / sampling_hertz * 1e6 );
+    TH1D         *h_rise_time         = new TH1D( "h_rise_time", "h_rise_time", spbin, 0, CLOCK_MAX / sampling_hertz * 1e6 );
+    TH1D         *h_fall_time_all     = new TH1D( "h_fall_time_all", "h_fall_time_all", spbin, 0, CLOCK_MAX / sampling_hertz * 1e6 );
+    TH1D         *h_fall_time         = new TH1D( "h_fall_time", "h_fall_time", spbin, 0, CLOCK_MAX / sampling_hertz * 1e6 );
+    TH2D         *h_rise_fall_all     = new TH2D( "h_rise_fall_all", "h_rise_fall_all", spbin, 0, CLOCK_MAX / sampling_hertz * 1e6, spbin, 0, CLOCK_MAX / sampling_hertz * 1e6 );
     TH2D         *h_waveform_all      = new TH2D( "h_waveform_all", "h_waveform_all", CLOCK_MAX, 0, CLOCK_MAX, ADC_MAX, -ADC_MAX * 0.5, ADC_MAX * 0.5 );
     TH2D         *h_waveform          = new TH2D( "h_waveform", "h_waveform", CLOCK_MAX, 0, CLOCK_MAX, ADC_MAX, -ADC_MAX * 0.5, ADC_MAX * 0.5 );
     TH2D         *h_waveform_us       = new TH2D( "h_waveform_us", "h_waveform_us", CLOCK_MAX, 0, CLOCK_MAX / sampling_hertz * 1e6, ADC_MAX, -1.0, 1.0 );
@@ -326,12 +350,14 @@ int main( int argc, char *argv[] )
             last_time_in_days = event_time_in_days;
         }
 
-        double cal_factor = 0.001;  // Why not use dynamic range and ADC bits ... ?
-        double area       = static_cast<double>( t_p_sum ) - static_cast<double>( PEDESTAL_SAMPLES ) * t_pedestal;
-        double ph         = ( static_cast<double>( t_p_max ) - t_pedestal ) * cal_factor;
-        double pmin       = ( static_cast<double>( t_p_min ) - t_pedestal ) * cal_factor;
-        double pedestal   = t_pedestal * cal_factor;
-        double ene        = cal_a * ph + cal_b;
+        double cal_factor   = 0.001;  // Why not use dynamic range and ADC bits ... ?
+        double area         = static_cast<double>( t_p_sum ) - static_cast<double>( PEDESTAL_SAMPLES ) * t_pedestal;
+        double ph           = ( static_cast<double>( t_p_max ) - t_pedestal ) * cal_factor;
+        double pmin         = ( static_cast<double>( t_p_min ) - t_pedestal ) * cal_factor;
+        double pedestal     = t_pedestal * cal_factor;
+        double ene          = cal_a * ph + cal_b;
+        double rise_time_us = t_rise_time / sampling_hertz * 1e6;
+        double fall_time_us = t_fall_time / sampling_hertz * 1e6;
 
         for ( int clock = 0; clock < CLOCK_MAX; clock++ )
             h_waveform_all->Fill( clock, static_cast<double>( t_ch[clock] ) - t_pedestal );
@@ -350,6 +376,9 @@ int main( int argc, char *argv[] )
         h_spectrum_area_all->Fill( area );
         h_pmin_pmax_all->Fill( pmin * cal_ph, ph * cal_ph );
         h_ped->Fill( pedestal * cal_ph );
+        h_rise_time_all->Fill( rise_time_us );
+        h_fall_time_all->Fill( fall_time_us );
+        h_rise_fall_all->Fill( rise_time_us, fall_time_us );
         if ( area < area_threshold ) {
             continue;
         }
@@ -358,6 +387,14 @@ int main( int argc, char *argv[] )
         }
         if ( pmin < daq_Vth * neg_veto_factor ) {
             continue;
+        }
+        if ( has_rise_fall_time ) {
+            if ( t_rise_time < 0 || rise_time_us < rise_time_min_us || rise_time_us > rise_time_max_us ) {
+                continue;
+            }
+            if ( t_fall_time < 0 || fall_time_us < fall_time_min_us || fall_time_us > fall_time_max_us ) {
+                continue;
+            }
         }
 
         // time calculation
@@ -370,6 +407,8 @@ int main( int argc, char *argv[] )
         h_spectrum_area->Fill( area );
         h_ph_area->Fill( ph * cal_ph, area );
         h_pmin_pmax->Fill( pmin * cal_ph, ph * cal_ph );
+        h_rise_time->Fill( rise_time_us );
+        h_fall_time->Fill( fall_time_us );
         for ( int clock = 0; clock < CLOCK_MAX; clock++ ) {
             double wf_ph   = ( static_cast<double>( t_ch[clock] ) - t_pedestal );
             double time_us = static_cast<double>( clock ) / sampling_hertz * 1e6;
@@ -897,6 +936,11 @@ int main( int argc, char *argv[] )
     h_ph_area_all->Write( );
     h_ph_area->Write( );
     h_ped->Write( );
+    h_rise_time_all->Write( );
+    h_rise_time->Write( );
+    h_fall_time_all->Write( );
+    h_fall_time->Write( );
+    h_rise_fall_all->Write( );
     tg_po214->Write( "tg_po214" );
     tg_po218->Write( "tg_po218" );
     tg_po212->Write( "tg_po212" );
