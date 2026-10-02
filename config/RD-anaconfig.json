@@ -25,6 +25,10 @@
         "fit_win_end_in_days": 50.0,
         "area_threshold": 0.0,
         "pulse_height_threshold": 0.0,
+        "rise_time_min_us": 0.5,
+        "rise_time_max_us": 5.0,
+        "fall_time_min_us": 0.5,
+        "fall_time_max_us": 50.0,
         "exclude_unixtime_ranges": []
     },
     "view": {

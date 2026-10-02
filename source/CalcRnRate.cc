@@ -157,10 +157,12 @@ int main( int argc, char *argv[] )
     double fit_win_end_in_days        = pt.get<double>( "ana.fit_win_end_in_days" );
     double area_threshold             = pt.get<double>( "ana.area_threshold" );
     double pulse_height_threshold     = pt.get<double>( "ana.pulse_height_threshold" );
-    double rise_time_min_us           = pt.get<double>( "ana.rise_time_min_us" );
-    double rise_time_max_us           = pt.get<double>( "ana.rise_time_max_us" );
-    double fall_time_min_us           = pt.get<double>( "ana.fall_time_min_us" );
-    double fall_time_max_us           = pt.get<double>( "ana.fall_time_max_us" );
+    // Fall back to the historical defaults when an older analysis-directory
+    // config (copied before the shape cut was introduced) lacks these keys.
+    double rise_time_min_us           = pt.get<double>( "ana.rise_time_min_us", 0.5 );
+    double rise_time_max_us           = pt.get<double>( "ana.rise_time_max_us", 5.0 );
+    double fall_time_min_us           = pt.get<double>( "ana.fall_time_min_us", 0.5 );
+    double fall_time_max_us           = pt.get<double>( "ana.fall_time_max_us", 50.0 );
     double cal_a, cal_b;
     cal_a = pt.get<double>( "ana.cal_factor_a_" + detector_name );
     cal_b = pt.get<double>( "ana.cal_factor_b_" + detector_name );
