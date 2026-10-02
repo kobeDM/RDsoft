@@ -1,5 +1,6 @@
 bin
 build
+venv
 .vscode
 __pycache__
 .clang-format

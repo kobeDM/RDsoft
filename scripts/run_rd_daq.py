@@ -47,7 +47,7 @@ def run_command(cmd):
     else:
         print("Command output:", result.stdout)
 
-def run_daq(th_voltage):
+def build_daq_command(th_voltage, dir_name=None):
     subentries     = 1000     # events
     sampling_num   = 1024     # clocks
     sampling_rate  = 10000000 # Hz
@@ -55,7 +55,8 @@ def run_daq(th_voltage):
     trigger_source = 0        # ch0
     trigger_type   = 0        # rising edge
 
-    dir_name = make_run_dir()
+    if dir_name is None:
+        dir_name = make_run_dir()
 
     file_name = f"{dir_name}/RD"
 
@@ -72,6 +73,10 @@ def run_daq(th_voltage):
         str(trigger_type),
 	"comment"
     ]
+    return cmd
+
+def run_daq(th_voltage):
+    cmd = build_daq_command(th_voltage)
     run_command(cmd)
 
 def main():

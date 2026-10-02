@@ -57,6 +57,16 @@ bool IsExcludedTimeRange( ULong64_t start_time, ULong64_t end_time, const std::v
     return false;
 }
 
+void DrawPadTitle( const char *title )
+{
+    TLatex *latex = new TLatex( );
+    latex->SetNDC( );
+    latex->SetTextAlign( 22 );
+    latex->SetTextFont( 42 );
+    latex->SetTextSize( 0.05 );
+    latex->DrawLatex( 0.5, 0.975, title );
+}
+
 double GetEffectiveExposureDays( double start_days, double end_days, ULong64_t run_start_time, const std::vector<UnixTimeRange> &exclude_ranges )
 {
     if ( end_days <= start_days ) {
@@ -335,6 +345,9 @@ int main( int argc, char *argv[] )
     const double po218_roi_max = ENE_PO218 * ( 1 + ene_win_upper * ene_reso / 100 );
     const double po212_roi_max = ENE_PO212 * ( 1 + ene_win_upper * ene_reso / 100 );
 
+    int n_before_neg_veto = 0;
+    int n_after_neg_veto  = 0;
+
     const int n_bin_max                  = 65536;
     int       po214_count[n_bin_max]     = { 0 };
     int       po218_count[n_bin_max]     = { 0 };
@@ -387,9 +400,11 @@ int main( int argc, char *argv[] )
         if ( ph < pulse_height_threshold ) {
             continue;
         }
+        n_before_neg_veto++;
         if ( pmin < daq_Vth * neg_veto_factor ) {
             continue;
         }
+        n_after_neg_veto++;
         if ( has_rise_fall_time ) {
             if ( t_rise_time < 0 || rise_time_us < rise_time_min_us || rise_time_us > rise_time_max_us ) {
                 continue;
@@ -647,6 +662,7 @@ int main( int argc, char *argv[] )
     leg_sp->SetBorderSize( 0 );
     leg_sp->SetFillStyle( 0 );
     leg_sp->Draw( "SAME" );
+    DrawPadTitle( "Energy spectrum" );
 
     c_rate->cd( 3 );
 
@@ -785,6 +801,7 @@ int main( int argc, char *argv[] )
     f_po218->Draw( "SAME" );
     f_po214->Draw( "SAME" );
     f_po212->Draw( "SAME" );
+    DrawPadTitle( "Event rate vs time" );
 
     // **********************
     // *** Parameter plot ***
@@ -806,7 +823,8 @@ int main( int argc, char *argv[] )
     pt_vis[2]->AddText( Form( "Analysis time: %s", time_str ) );
     pt_vis[3]->AddText( Form( "Detector: %s", detector_name.c_str( ) ) );
     pt_vis[4]->AddText( Form( "Livetime: %.2f days", total_live_time_days ) );
-    for ( int i = 5; i < n_panel; i++ ) {
+    pt_vis[5]->AddText( Form( "Neg. veto: before %d, after %d", n_before_neg_veto, n_after_neg_veto ) );
+    for ( int i = 6; i < n_panel; i++ ) {
         pt_vis[i]->AddText( Form( "N/A" ) );
     }
 
@@ -828,6 +846,7 @@ int main( int argc, char *argv[] )
     leg_ph->SetBorderSize( 0 );
     leg_ph->SetFillStyle( 0 );
     leg_ph->Draw( "SAME" );
+    DrawPadTitle( "Pulse height spectrum" );
 
     c_vis->cd( 3 );
     c_vis->cd( 3 )->SetRightMargin( 0.12 );
@@ -842,6 +861,7 @@ int main( int argc, char *argv[] )
     h_spectrum_area_all->Draw( "HIST" );
     h_spectrum_area->Draw( "HIST SAME" );
     leg_ph->Draw( "SAME" );
+    DrawPadTitle( "Pulse area spectrum" );
 
     c_vis->cd( 4 );
     h_pmin_pmax_all->GetXaxis( )->SetTitle( "Minimum pulse height (V)" );
@@ -861,6 +881,7 @@ int main( int argc, char *argv[] )
     leg_pminpmax->SetBorderSize( 0 );
     leg_pminpmax->SetFillStyle( 0 );
     leg_pminpmax->Draw( "SAME" );
+    DrawPadTitle( "Min vs Max pulse height" );
 
     c_vis->cd( 5 );
     h_ph_area_all->GetXaxis( )->SetTitle( "Pulse height (V)" );
@@ -874,6 +895,7 @@ int main( int argc, char *argv[] )
     h_ph_area_all->Draw( "P" );
     h_ph_area->Draw( "P SAME" );
     leg_pminpmax->Draw( "SAME" );
+    DrawPadTitle( "Pulse height vs Area" );
 
     c_vis->cd( 6 );
     h_ped->GetXaxis( )->SetTitle( "Pedestal (V)" );
@@ -882,6 +904,7 @@ int main( int argc, char *argv[] )
     h_ped->SetFillColor( kBlue + 2 );
     h_ped->SetFillStyle( 3001 );
     h_ped->Draw( "HIST" );
+    DrawPadTitle( "Pedestal distribution" );
 
     c_vis->cd( 7 );
     c_vis->cd( 7 )->SetRightMargin( 0.11 );
@@ -891,6 +914,7 @@ int main( int argc, char *argv[] )
     h_waveform_all->GetXaxis( )->SetRangeUser( WF_WIN_START, WF_WIN_END );
     h_waveform_all->SetLineColor( kBlue + 2 );
     h_waveform_all->Draw( "COLZ" );
+    DrawPadTitle( "Waveform (all events)" );
 
     c_vis->cd( 8 );
     c_vis->cd( 8 )->SetRightMargin( 0.11 );
@@ -900,6 +924,7 @@ int main( int argc, char *argv[] )
     h_waveform->GetXaxis( )->SetRangeUser( WF_WIN_START, WF_WIN_END );
     h_waveform->SetLineColor( kRed + 2 );
     h_waveform->Draw( "COLZ" );
+    DrawPadTitle( "Waveform (selected events)" );
 
     c_vis->cd( 9 );
     c_vis->cd( 9 )->SetRightMargin( 0.11 );
@@ -909,6 +934,7 @@ int main( int argc, char *argv[] )
     h_waveform_us->GetXaxis( )->SetRangeUser( WF_WIN_START / sampling_hertz * 1e6, WF_WIN_END / sampling_hertz * 1e6 );
     h_waveform_us->SetLineColor( kRed + 2 );
     h_waveform_us->Draw( "COLZ" );
+    DrawPadTitle( "Waveform in time (selected events)" );
 
     c_rate->SaveAs( Form( "%s/rnrate.png", output_directory.c_str( ) ) );
     // c_rate->SaveAs( Form( "%s/rnrate_%s.pdf", output_directory.c_str( ), input_file.c_str( ) ) );
