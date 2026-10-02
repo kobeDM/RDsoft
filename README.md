@@ -39,6 +39,7 @@ $ runRD-daq.py & (daq runner, use with adalm, run in BG from remote)
 $ RD-daqkiller.py (daq killer)
 
 ```
+`run_rd_daq.py` streams `RD-daq`'s own live progress (subrun markers, event count) straight to the shell.
 
 ### Live oscilloscope (signal check before a run)
 `run_rd_scope.py` connects directly to the ADALM2000 and continuously plots CH1/CH2 with matplotlib (free-running, no triggering). No data is saved; use it to check the signal/threshold before starting a real DAQ run.
@@ -47,14 +48,6 @@ $ RD-daqkiller.py (daq killer)
 $ cd RDsoft
 $ python3 -m venv --system-site-packages venv && source venv/bin/activate && pip install matplotlib
 $ run_rd_scope.py
-```
-
-### Live DAQ monitor (event count / rate)
-`monitor_rd_daq.py` launches `RD-daq` and shows a live, overwritten "Events / Rate" line in the terminal. The line is finalized (a new line is started) whenever the output subrun file switches.
-
-```
-$ cd ~RD?/data (?=1 or 2 or 3)
-$ monitor_rd_daq.py
 ```
 
 

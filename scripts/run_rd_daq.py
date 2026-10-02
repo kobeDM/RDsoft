@@ -3,6 +3,7 @@
 import os
 import argparse
 import json
+import shlex
 import subprocess
 from datetime import datetime
 
@@ -40,12 +41,14 @@ def make_run_dir():
     return dir_name
 
 def run_command(cmd):
-    print("Running command:", " ".join(cmd))
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    cmd_str = " ".join(shlex.quote(c) for c in cmd)
+    print("Running command:", cmd_str)
+    # RD-daq runs until killed and prints its own live progress (subrun
+    # markers, event count), so let it write directly to the shell instead
+    # of buffering output until the process exits.
+    result = subprocess.run(cmd_str, shell=True)
     if result.returncode != 0:
-        print("Error running command:", result.stderr)
-    else:
-        print("Command output:", result.stdout)
+        print("Error: command exited with code", result.returncode)
 
 def build_daq_command(th_voltage, dir_name=None):
     subentries     = 1000     # events
