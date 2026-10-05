@@ -76,13 +76,16 @@ The excluded live time is also removed from the rate normalization, so both the 
 The same excluded intervals are shown as gray shaded bands in the rate plot for quick visual inspection.
 
 ## Analysis including influxdb update
-Grafana monitoring will be performed by: 
+`run_rd_mon.py` is a long-running daemon (runs on **na16**, since its config points at the local InfluxDB/grafana-image host 10.37.0.216) that loops forever: for each `activate: true` detector in `config/RD-monconfig.json`, it runs the same analysis as `run_rd_ana.py`, rsyncs the resulting `rnrate.png`/`vis.png` to the grafana image host (requires passwordless ssh key auth to `hostuser@host` from that config), and writes the Po rates to InfluxDB. It then sleeps for `interval` seconds (default 300) and repeats.
+
 ```
-# If you want to output a result plot, use ssh key authentication.
 $ cd ~status/radon
-$ nohup runRD-mon.py &(monitoring runner including auto analysis)
+$ nohup run_rd_mon.py > nohup.out 2>&1 & disown
 access http://10.37.0.216:3000/
 check the energy spectrum on na16:~/RD?/ana/YYYYmmDD/rnrate.png
 ```
+Check `~status/radon/nohup.out` for progress/errors; `ps aux | grep run_rd_mon.py` to see if it's running. The script's shebang already runs it unbuffered (`env -S python3 -u`), so log lines show up as they happen rather than only being flushed in bursts.
 
-`runRD-mon.py` also uses the same exclusion config and skips events whose `#Ev.` header timestamp falls inside any excluded period.
+Note: `copy_result_plots()` calls `exit(1)` if the rsync to the grafana host fails, which kills the whole monitoring loop (not just that detector's iteration) — if `run_rd_mon.py` is unexpectedly not running, check `nohup.out` for an rsync/ssh error first.
+
+`run_rd_mon.py` also uses the same exclusion config and skips events whose `#Ev.` header timestamp falls inside any excluded period.
