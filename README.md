@@ -86,6 +86,6 @@ check the energy spectrum on na16:~/RD?/ana/YYYYmmDD/rnrate.png
 ```
 Check `~status/radon/nohup.out` for progress/errors; `ps aux | grep run_rd_mon.py` to see if it's running. The script's shebang already runs it unbuffered (`env -S python3 -u`), so log lines show up as they happen rather than only being flushed in bursts.
 
-Note: `copy_result_plots()` calls `exit(1)` if the rsync to the grafana host fails, which kills the whole monitoring loop (not just that detector's iteration) — if `run_rd_mon.py` is unexpectedly not running, check `nohup.out` for an rsync/ssh error first.
+Errors (rsync/ssh failure, missing `rnmon` files, malformed rate files, analysis failures) are printed as `Warning:`/`Error:` lines in `nohup.out` and only skip that step or that detector for the current cycle; the loop keeps running. A missing `rnmon` directory is created automatically. Only rate files that are new or changed since the last successful write are sent to InfluxDB (the full history is sent once at startup).
 
 `run_rd_mon.py` also uses the same exclusion config and skips events whose `#Ev.` header timestamp falls inside any excluded period.
