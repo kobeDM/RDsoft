@@ -345,8 +345,12 @@ int main( int argc, char *argv[] )
     const double po218_roi_max = ENE_PO218 * ( 1 + ene_win_upper * ene_reso / 100 );
     const double po212_roi_max = ENE_PO212 * ( 1 + ene_win_upper * ene_reso / 100 );
 
-    int n_before_neg_veto = 0;
-    int n_after_neg_veto  = 0;
+    // Events remaining after each selection step (shown on vis.png).
+    int n_all            = 0;  // all triggers in the tree
+    int n_after_time_cut = 0;  // after excluded time ranges
+    int n_after_ph_cut   = 0;  // after area / pulse height thresholds
+    int n_after_neg_veto = 0;  // after negative-polarity veto
+    int n_selected       = 0;  // after rise/fall time shape cut (= "Selected events")
 
     const int n_bin_max                  = 65536;
     int       po214_count[n_bin_max]     = { 0 };
@@ -381,9 +385,11 @@ int main( int argc, char *argv[] )
         // This keeps the selected sample consistent with the intended live time.
         const ULong64_t event_start = t_timestamp;
         const ULong64_t event_end   = t_timestamp_end > t_timestamp ? t_timestamp_end : t_timestamp;
+        n_all++;
         if ( IsExcludedTimeRange( event_start, event_end, exclude_ranges ) ) {
             continue;
         }
+        n_after_time_cut++;
 
         // event selection
         const double cal_ph = dynamic_range / static_cast<double>( ADC_MAX ) / 0.5 * 1000.0;  // (V / (ADC * 0.001))
@@ -400,7 +406,7 @@ int main( int argc, char *argv[] )
         if ( ph < pulse_height_threshold ) {
             continue;
         }
-        n_before_neg_veto++;
+        n_after_ph_cut++;
         if ( pmin < daq_Vth * neg_veto_factor ) {
             continue;
         }
@@ -413,6 +419,8 @@ int main( int argc, char *argv[] )
                 continue;
             }
         }
+
+        n_selected++;
 
         // time calculation
         int bin_idx = static_cast<int>( event_time_in_days / time_win_hour * 24. );
@@ -823,8 +831,12 @@ int main( int argc, char *argv[] )
     pt_vis[2]->AddText( Form( "Analysis time: %s", time_str ) );
     pt_vis[3]->AddText( Form( "Detector: %s", detector_name.c_str( ) ) );
     pt_vis[4]->AddText( Form( "Livetime: %.2f days", total_live_time_days ) );
-    pt_vis[5]->AddText( Form( "Neg. veto: before %d, after %d", n_before_neg_veto, n_after_neg_veto ) );
-    for ( int i = 6; i < n_panel; i++ ) {
+    pt_vis[5]->AddText( Form( "All triggers: %d", n_all ) );
+    pt_vis[6]->AddText( Form( "After time exclusion: %d", n_after_time_cut ) );
+    pt_vis[7]->AddText( Form( "After area/PH cut: %d", n_after_ph_cut ) );
+    pt_vis[8]->AddText( Form( "After neg. veto: %d", n_after_neg_veto ) );
+    pt_vis[9]->AddText( Form( "After shape cut (selected): %d", n_selected ) );
+    for ( int i = 10; i < n_panel; i++ ) {
         pt_vis[i]->AddText( Form( "N/A" ) );
     }
 
