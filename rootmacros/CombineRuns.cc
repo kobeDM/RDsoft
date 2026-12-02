@@ -165,7 +165,7 @@ void CombineRuns( const std::string &run_list_file, const std::string &output_di
     std::vector<TGraphErrors *> tg_po214_vec;
     std::vector<TGraphErrors *> tg_po218_vec;
     std::vector<TGraphErrors *> tg_po212_vec;
-    std::vector<ULong64_t>      elapsed_days_vec;
+    std::vector<double>         elapsed_days_vec;
 
     // Deadtime (excluded) windows carried over from each run's own ana.exclude_unixtime_ranges,
     // converted to elapsed days on the combined timeline (same reference as the data points below).
