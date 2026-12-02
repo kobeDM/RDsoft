@@ -76,16 +76,16 @@ The excluded live time is also removed from the rate normalization, so both the 
 The same excluded intervals are shown as gray shaded bands in the rate plot for quick visual inspection.
 
 ## Analysis including influxdb update
-`run_rd_mon.py` is a long-running daemon (runs on **na16**, since its config points at the local InfluxDB/grafana-image host 10.37.0.216) that loops forever: for each `activate: true` detector in `config/RD-monconfig.json`, it runs the same analysis as `run_rd_ana.py`, rsyncs the resulting `rnrate.png`/`vis.png` to the grafana image host (requires passwordless ssh key auth to `hostuser@host` from that config), and writes the Po rates to InfluxDB. It then sleeps for `interval` seconds (default 300) and repeats.
+`run_rd_mon.py` performs **one monitoring pass and exits** (runs on **na16**, since its config points at the local InfluxDB/grafana-image host 10.37.0.216): for each `activate: true` detector in `config/RD-monconfig.json`, it runs the same analysis as `run_rd_ana.py`, rsyncs the resulting `rnrate.png`/`vis.png` to the grafana image host (requires passwordless ssh key auth to `hostuser@host` from that config), and writes the Po rates to InfluxDB. Periodic execution is left to a scheduler such as cron; the `interval` key in the config is no longer used.
 
 ```
-$ cd ~status/radon
-$ nohup run_rd_mon.py > nohup.out 2>&1 & disown
+# crontab -e  (every 5 minutes)
+*/5 * * * * /path/to/RDsoft/scripts/cron_rd_mon.sh
 access http://10.37.0.216:3000/
 check the energy spectrum on na16:~/RD?/ana/YYYYmmDD/rnrate.png
 ```
-Check `~status/radon/nohup.out` for progress/errors; `ps aux | grep run_rd_mon.py` to see if it's running. The script's shebang already runs it unbuffered (`env -S python3 -u`), so log lines show up as they happen rather than only being flushed in bursts.
+`scripts/cron_rd_mon.sh` sources the environment script (`RD_ENV`, default `~/setup.sh`), runs `run_rd_mon.py` in `~/status/radon`, and appends the output with start/end times and the exit code to `~/status/radon/logs/run_rd_mon_YYYYMMDD.log`. `RDSW`, `RD_ENV`, `LOG_DIR`, `WORK_DIR` can be overridden by environment variables. Check the log for progress/errors. The exit code is 1 if any detector failed (or InfluxDB is unreachable), otherwise 0.
 
-Errors (rsync/ssh failure, missing `rnmon` files, malformed rate files, analysis failures) are printed as `Warning:`/`Error:` lines in `nohup.out` and only skip that step or that detector for the current cycle; the loop keeps running. A missing `rnmon` directory is created automatically. Only rate files that are new or changed since the last successful write are sent to InfluxDB (the full history is sent once at startup).
+If a previous run is still going when the next one starts, the new run exits immediately (lock file `run_rd_mon.lock` in the temp directory). Errors (rsync/ssh failure, missing `rnmon` files, malformed rate files, analysis failures) are printed as `Warning:`/`Error:` lines and only skip that step or that detector for the current run. A missing `rnmon` directory is created automatically. Only rate files that are new or changed since the last successful write are sent to InfluxDB; the sent mtimes are stored in `<ana_dir>/rnmon/mon_state.json` (delete it to resend the full history).
 
 `run_rd_mon.py` also uses the same exclusion config and skips events whose `#Ev.` header timestamp falls inside any excluded period.

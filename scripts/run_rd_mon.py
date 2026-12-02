@@ -1,7 +1,7 @@
 #!/usr/bin/env -S python3 -u
 import os
 from pathlib import Path
-import time
+import fcntl
 import json
 import argparse
 import shutil
@@ -17,10 +17,12 @@ RDSW = os.environ["RDSW"]
 DEFAULT_CONFIG = RDSW + "/config/RD-monconfig.json"
 ANA_CONFIG = RDSW + "/config/RD-anaconfig.json"
 MONITOR_DIR = "rnmon"
+STATE_FILE = "mon_state.json"  # in <ana_dir>/rnmon; not matched by the */*.dat glob
+LOCK_PATH = os.path.join(tempfile.gettempdir(), "run_rd_mon.lock")
 
 
 def arg_parser():
-    parser = argparse.ArgumentParser(description='Run RD-mon with specified configuration.')
+    parser = argparse.ArgumentParser(description='Run one RD-mon pass (analysis, plot sync, InfluxDB write) and exit.')
     parser.add_argument('--config', type=str, default=DEFAULT_CONFIG, help='Path to the configuration file (default: %(default)s)')
     return parser.parse_args()
 
@@ -169,11 +171,69 @@ def copy_result_plots(ana_dir, grafana_config, detector_name=""):
             print(f"Warning: rsync failed, skipping plot sync: {e.stderr.strip()}")
 
 
+def load_state(state_path):
+    # mtimes of rate files already sent to InfluxDB, persisted across runs
+    try:
+        with open(state_path, 'r') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        print(f"  Warning: could not read state file {state_path}, resending all rate files: {e}")
+        return {}
+
+
+def save_state(state_path, state):
+    tmp_path = state_path + ".tmp"
+    with open(tmp_path, 'w') as f:
+        json.dump(state, f)
+    os.replace(tmp_path, state_path)
+
+
+def acquire_lock():
+    # Prevent overlapping runs when the scheduler fires before the previous
+    # run has finished. The lock is released when the process exits.
+    lock_file = open(LOCK_PATH, 'w')
+    try:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("Another run_rd_mon.py is still running, exiting.")
+        exit(0)
+    return lock_file
+
+
+def process_detector(detector_id, detector_cfg, config, client, batch_size):
+    # run analyzer
+    ana_dir = detector_cfg.get("ana_dir", "")
+    os.chdir(ana_dir)
+    run_rd_ana(ANA_CONFIG)
+    copy_result_plots(ana_dir, config.get("grafana", {}), detector_cfg.get("detector", ""))
+
+    # send data to InfluxDB
+    rate_file_paths = get_rate_file_paths(ana_dir)
+    if not rate_file_paths:
+        return
+    state_path = os.path.join(ana_dir, MONITOR_DIR, STATE_FILE)
+    processed_mtimes = load_state(state_path)
+    updated_file_paths = filter_updated_rate_files(rate_file_paths, processed_mtimes)
+    if not updated_file_paths:
+        print(f"No new/changed rate files for detector {detector_id}, skipping InfluxDB write.")
+        return
+    rate_data_list = get_rate_data_list(updated_file_paths, detector_cfg)
+    data_points = make_write_points(detector_cfg.get("detector", ""), detector_cfg.get("measurement", ""), rate_data_list)
+    write_to_influxdb(client, data_points, batch_size)
+    for file_path in updated_file_paths:
+        processed_mtimes[file_path] = os.path.getmtime(file_path)
+    save_state(state_path, processed_mtimes)
+    print(f"Written {len(data_points)} data points ({len(updated_file_paths)} new/changed rate files) for detector {detector_id} to InfluxDB.")
+
+
 def main():
     args = arg_parser()
+    lock_file = acquire_lock()
     config_path = args.config
     config = load_config(config_path)
-    print(f"Loaded configuration from {config_path}")
+    print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] Loaded configuration from {config_path}")
 
     influx_config = config.get("influxdb", {})
     host = influx_config.get("host", "localhost")
@@ -187,43 +247,25 @@ def main():
     print(f"Connected to InfluxDB at {host}:{port}, database: {database}")
     check_influxdb_connection(client)
 
-
+    # single pass; repeated execution is left to the scheduler (cron etc.)
     detector_config = config.get("detectors", {})
-    processed_mtimes = {detector_id: {} for detector_id in detector_config}
+    n_failed = 0
+    for detector_id, detector_cfg in detector_config.items():
+        if not detector_cfg.get("activate", False):
+            continue
+        try:
+            process_detector(detector_id, detector_cfg, config, client, batch_size)
+        except SystemExit as e:
+            # run_rd_ana.py calls exit(1) on e.g. a run directory without RD.cnf
+            print(f"Error: analysis for detector {detector_id} exited with code {e.code}.")
+            n_failed += 1
+        except Exception as e:
+            print(f"Error: unexpected failure while processing detector {detector_id}: {e}")
+            n_failed += 1
 
-    # monitoring loop
-    while True:
-        for detector_id in detector_config:
-            if not detector_config[detector_id].get("activate", False):
-                continue
+    lock_file.close()
+    exit(1 if n_failed else 0)
 
-            try:
-                # run analyzer
-                ana_dir = detector_config[detector_id].get("ana_dir", "")
-                os.chdir(ana_dir)
-                run_rd_ana(ANA_CONFIG)
-                copy_result_plots(ana_dir, config.get("grafana", {}), detector_config[detector_id].get("detector", ""))
-
-                # send data to InfluxDB
-                rate_file_paths = get_rate_file_paths(ana_dir)
-                if not rate_file_paths:
-                    continue
-                updated_file_paths = filter_updated_rate_files(rate_file_paths, processed_mtimes[detector_id])
-                if not updated_file_paths:
-                    print(f"No new/changed rate files for detector {detector_id}, skipping InfluxDB write this cycle.")
-                    continue
-                rate_data_list = get_rate_data_list(updated_file_paths, detector_config[detector_id])
-                data_points = make_write_points(detector_config[detector_id].get("detector", ""), detector_config[detector_id].get("measurement", ""), rate_data_list)
-                write_to_influxdb(client, data_points, batch_size)
-                for file_path in updated_file_paths:
-                    processed_mtimes[detector_id][file_path] = os.path.getmtime(file_path)
-                print(f"Written {len(data_points)} data points ({len(updated_file_paths)} new/changed rate files) for detector {detector_id} to InfluxDB.")
-            except Exception as e:
-                print(f"Error: unexpected failure while processing detector {detector_id}, skipping this cycle: {e}")
-                continue
-        
-        print(f"Sleeping for {config.get('interval', 300)} seconds...")
-        time.sleep(config.get("interval", 300))
 
 if __name__ == "__main__":
     main()
