@@ -37,8 +37,9 @@ $ mkdir build && cd build && cmake ../source && make && make install
 $ cd ~/RD?/data
 $ run_rd_daq.py -v 0.2                              # trigger threshold 0.2 V (default 0.1 V)
 $ nohup run_rd_daq.py -v 0.2 > nohup.out 2>&1 &     # in the background (e.g. from remote)
-$ pkill -INT -f run_rd_daq.py; pkill -INT RD-daq    # stop
+$ kill_rd_daq.py                                    # find and stop RD-daq / run_rd_daq.py
 ```
+`kill_rd_daq.py` lists the DAQ processes of the current user and, after confirmation, stops them (SIGINT, then SIGTERM/SIGKILL if they do not exit). `-l` only lists, `-y` skips the confirmation, `--testpulse` also stops `RD-testpulse` / `run_rd_testpulse.py`.
 `run_rd_daq.py` creates a new run directory `YYYYMMDD` (or `YYYYMMDD_N`) and streams `RD-daq`'s own live progress (subrun markers, event count) straight to the shell.
 If `RD-daq` fails to start (e.g. `Unable to claim interface ... Device or resource busy` when another program still holds the ADALM), an empty run directory is left behind; remove it, otherwise it becomes the "latest run" for `run_rd_mon`.
 
