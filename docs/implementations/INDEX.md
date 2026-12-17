@@ -8,3 +8,4 @@
 | [2026-09-09.md](2026-09-09.md) | RD1 20260726 publication用プロット作成 (`PlotPublication.cc` 新規作成) |
 | [2026-09-16.md](2026-09-16.md) | RD1 Rnレート・露点温度 結合プロット作成 (`fetch_dewpoint.py`, `PlotRnRateDewpoint.cc` 新規作成) |
 | [2026-10-02.md](2026-10-02.md) | ADALMライブオシロスコープ/DAQライブ監視 新規作成、vis.pngのveto前後イベント数追記、analyzerプロットタイトル追加 |
+| [2026-12-17.md](2026-12-17.md) | ADALMテストパルス出力・モニタプログラム(`RD-testpulse`, `run_rd_testpulse.py`)の実装 |
