@@ -25,6 +25,7 @@ $ mkdir build && cd build && cmake ../source -DBUILD_RDDAQ=OFF && make && make i
 ```
 
 If you want to build `RD-daq` as well, use the default configure command.
+On a PC without ROOT (e.g. a DAQ-only PC), use `-DBUILD_ROOT=OFF` to skip `Dat2Root`/`CalcRnRate` (note the single `=`; `-DBUILD_ROOT==OFF` is not treated as OFF).
 
 ```
 $ cd RDsoft
@@ -33,13 +34,25 @@ $ mkdir build && cd build && cmake ../source && make && make install
 
 ### Run
 ```
-$ cd ~RD?/data (?=1 or 2 or 3)
-$ runRD-daq.py (daq runner, use with adalm) 
-$ runRD-daq.py & (daq runner, use with adalm, run in BG from remote) 
-$ RD-daqkiller.py (daq killer)
+$ cd ~/RD?/data
+$ run_rd_daq.py -v 0.2                              # trigger threshold 0.2 V (default 0.1 V)
+$ nohup run_rd_daq.py -v 0.2 > nohup.out 2>&1 &     # in the background (e.g. from remote)
+$ pkill -INT -f run_rd_daq.py; pkill -INT RD-daq    # stop
+```
+`run_rd_daq.py` creates a new run directory `YYYYMMDD` (or `YYYYMMDD_N`) and streams `RD-daq`'s own live progress (subrun markers, event count) straight to the shell.
+If `RD-daq` fails to start (e.g. `Unable to claim interface ... Device or resource busy` when another program still holds the ADALM), an empty run directory is left behind; remove it, otherwise it becomes the "latest run" for `run_rd_mon`.
+
+### Test pulse (readout chain check)
+`run_rd_testpulse.py` outputs a square test pulse from ADALM Analog Out W1 (0 V -> amplitude, 50% duty) into the readout chain and records Analog In exactly like `RD-daq` (same `RD.cnf` / `RD_N.dat` format), stopping after the given number of pulses (or Ctrl+C). The pulse is switched off on exit. Stop the normal DAQ first (the ADALM can only be used by one program).
 
 ```
-`run_rd_daq.py` streams `RD-daq`'s own live progress (subrun markers, event count) straight to the shell.
+$ mkdir -p ~/RD?/testpulse/data ~/RD?/testpulse/ana
+$ cd ~/RD?/testpulse/data
+$ run_rd_testpulse.py                         # 100 Hz, 1.0 V, 1000 pulses, trigger 0.1 V
+$ run_rd_testpulse.py -f 50 -a 0.5 -n 2000 -v 0.05
+$ cd ../ana && run_rd_ana.py YYYYMMDD         # analyze like a normal run
+```
+It refuses to run in a normal measurement directory (`.../RD?/data`), since `run_rd_mon` would pick a test pulse run up as the latest run (`--force` overrides). The DAC sample rate is chosen automatically; the actual frequency is printed and written to `RD.cnf`.
 
 ### Live oscilloscope (signal check before a run)
 `run_rd_scope.py` connects directly to the ADALM2000 and continuously plots CH1/CH2 with matplotlib (free-running, no triggering). No data is saved; use it to check the signal/threshold before starting a real DAQ run.
@@ -54,11 +67,16 @@ $ run_rd_scope.py
 ## Analysis
 Here quick analysis will be performed by: 
 ```
-$ cd ~RD?/data (?=1 or 2 or 3)
-$ runRD-ana.py (analysis runner) 
+$ cd ~/RD?/ana
+$ run_rd_ana.py                # latest run in ../data
+$ run_rd_ana.py YYYYMMDD       # a specific run
 ```
+It converts `../data/<run>/RD_*.dat` to ROOT (`Dat2Root`), chains them, and runs `CalcRnRate`, writing `rnrate.png`, `vis.png` and `plots.root` to `<run>/` and the daily Po rates to `rnmon/`.
+On the first analysis of a run, `config/RD-anaconfig.json` is copied to `<run>/RD-anaconfig.json`; that per-run copy is what is used afterwards (only its `DAQ` section is refreshed from `RD.cnf`), so per-run settings such as excluded periods go there.
 
-If you want to exclude events from analysis by time range, edit the analysis config in `config/RD-anaconfig.json` and add one or more time windows under `ana.exclude_unixtime_ranges`.
+`vis.png` shows the number of events remaining after each selection step: all triggers -> time exclusion -> area/pulse-height cut -> negative-polarity veto -> rise/fall-time shape cut (= "Selected events" in all plots). The "All events" histograms (including "Waveform (all events)") are filled after the time exclusion.
+
+If you want to exclude events from analysis by time range (e.g. noise bursts), add one or more time windows under `ana.exclude_unixtime_ranges` in `<run>/RD-anaconfig.json` (or in `config/RD-anaconfig.json` before the run is first analyzed).
 Each entry should contain a Unix time `start` and `end` value, and any event whose time span overlaps one of these intervals is skipped.
 The excluded live time is also removed from the rate normalization, so both the plotted rate values and the associated error bars are corrected accordingly.
 
@@ -74,6 +92,13 @@ The excluded live time is also removed from the rate normalization, so both the 
 ```
 
 The same excluded intervals are shown as gray shaded bands in the rate plot for quick visual inspection.
+
+## Combining runs
+```
+$ cd ~/RD?/ana
+$ run_combine_runs.py 20261003_1 20261010 -o combined_results/20261003_20261010
+```
+Combines the per-run rate results (`plots.root`) on one elapsed-time axis starting at the first run's `RUN START` (`rootmacros/CombineRuns.cc`), and writes `Rn_rate_combined.png`, a merged `RD-anaconfig.json` (union of the excluded periods) and `run_list.txt`. Without `-o`, the output directory is `<oldest date>-<newest date>`. Note that it writes `run_list.txt` in the current directory as well.
 
 ## Analysis including influxdb update
 `run_rd_mon.py` performs **one monitoring pass and exits** (runs on **na16**, since its config points at the local InfluxDB/grafana-image host 10.37.0.216): for each `activate: true` detector in `config/RD-monconfig.json`, it runs the same analysis as `run_rd_ana.py`, rsyncs the resulting `rnrate.png`/`vis.png` to the grafana image host (requires passwordless ssh key auth to `hostuser@host` from that config), and writes the Po rates to InfluxDB. Periodic execution is left to a scheduler such as cron; the `interval` key in the config is no longer used.
