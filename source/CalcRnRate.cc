@@ -274,6 +274,7 @@ int main( int argc, char *argv[] )
     int       t_p_sum;
     int       t_t_max;
     int       t_t_min;
+    int       t_clock_max = CLOCK_MAX;
     double    t_rise_time = -1.0;
     double    t_fall_time = -1.0;
     short     t_ch[CLOCK_MAX];
@@ -286,6 +287,7 @@ int main( int argc, char *argv[] )
     tree->SetBranchAddress( "p_sum_ch1", &t_p_sum );
     tree->SetBranchAddress( "t_max_ch1", &t_t_max );
     tree->SetBranchAddress( "t_min_ch1", &t_t_min );
+    tree->SetBranchAddress( "clock_max", &t_clock_max );
     tree->SetBranchAddress( "ch1", t_ch );
 
     // rise_time_ch1 / fall_time_ch1 were introduced after the initial data
@@ -370,7 +372,9 @@ int main( int argc, char *argv[] )
         }
 
         double cal_factor   = 0.001;  // Why not use dynamic range and ADC bits ... ?
-        double area         = static_cast<double>( t_p_sum ) - static_cast<double>( PEDESTAL_SAMPLES ) * t_pedestal;
+        // p_sum_ch1 (Dat2Root) sums all clock_max samples, so subtract the pedestal for every
+        // sample, not only for the PEDESTAL_SAMPLES used to estimate it.
+        double area         = static_cast<double>( t_p_sum ) - static_cast<double>( t_clock_max ) * t_pedestal;
         double ph           = ( static_cast<double>( t_p_max ) - t_pedestal ) * cal_factor;
         double pmin         = ( static_cast<double>( t_p_min ) - t_pedestal ) * cal_factor;
         double pedestal     = t_pedestal * cal_factor;
