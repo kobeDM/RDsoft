@@ -378,9 +378,6 @@ int main( int argc, char *argv[] )
         double rise_time_us = t_rise_time / sampling_hertz * 1e6;
         double fall_time_us = t_fall_time / sampling_hertz * 1e6;
 
-        for ( int clock = 0; clock < CLOCK_MAX; clock++ )
-            h_waveform_all->Fill( clock, static_cast<double>( t_ch[clock] ) - t_pedestal );
-
         // Reject events whose time span overlaps any excluded interval.
         // This keeps the selected sample consistent with the intended live time.
         const ULong64_t event_start = t_timestamp;
@@ -390,6 +387,9 @@ int main( int argc, char *argv[] )
             continue;
         }
         n_after_time_cut++;
+
+        for ( int clock = 0; clock < CLOCK_MAX; clock++ )
+            h_waveform_all->Fill( clock, static_cast<double>( t_ch[clock] ) - t_pedestal );
 
         // event selection
         const double cal_ph = dynamic_range / static_cast<double>( ADC_MAX ) / 0.5 * 1000.0;  // (V / (ADC * 0.001))
